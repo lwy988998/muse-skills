@@ -89,12 +89,57 @@ def compare(root, known):
     return {"checked": len(groups), "changes": changes, "missing": missing}
 
 
+def check_index(known):
+    """离线检查发布包中的编号、复拍入口、详解与抽帧，不依赖原素材目录。"""
+    refs = REGISTRY.parent
+    samples = (refs / "samples.md").read_text(encoding="utf-8-sig")
+    table = (refs / "replicate.md").read_text(encoding="utf-8-sig")
+    numbers = re.findall(r"^\| (\d{2,}) [^|\n]+\|", samples, re.M)
+    if not numbers or len(numbers) != len(set(numbers)):
+        raise ValueError("samples.md 未找到样片编号或存在重复编号")
+    listed = [row["number"] for row in known.values() if row["number"]]
+    if sorted(listed) != sorted(numbers):
+        raise ValueError(f"sources.json 编号不一致，缺少 {sorted(set(numbers) - set(listed))}，"
+                         f"多出 {sorted(set(listed) - set(numbers))}，重复 {len(listed) - len(set(listed))} 条")
+    rows = [line for line in table.splitlines() if line.startswith("| [")]
+    if [row.split()[1].removeprefix("[") for row in rows] != numbers:
+        raise ValueError("replicate.md 的样片编号或顺序与 samples.md 不一致")
+
+    frames = set()
+    for number, row in zip(numbers, rows):
+        fields = row.strip("|").split("|")
+        link = re.search(r"\]\(([\w-]+\.md)#take(\d+)\)", fields[0])
+        if len(fields) != 5 or not fields[-1].strip() or not link or link[2] != number:
+            raise ValueError(f"复拍表第 {number} 条的列、真实镜头感或详解链接有误")
+        chapter = (refs / link[1]).read_text(encoding="utf-8-sig")
+        anchor = f'<a id="take{number}"></a>'
+        if chapter.count(anchor) != 1:
+            raise ValueError(f"{link[1]} 的 {anchor} 缺失或重复")
+        part = chapter.split(anchor)[1].split('<a id="take')[0]
+        if not re.match(rf"^#+ {number}\s", part.strip()) or "```text" not in part:
+            raise ValueError(f"第 {number} 条详解标题或提示词缺失")
+        if "图文" in fields[1]:
+            continue
+        filename = f"{number}.jpg"
+        path = f"frames/{filename}"
+        if f"]({path})" not in fields[1] or f"]({path})" not in part:
+            raise ValueError(f"第 {number} 条的抽帧链接不一致")
+        frames.add(filename)
+    found = {f.name for f in (refs / "frames").glob("*.jpg") if f.is_file() and f.stat().st_size}
+    if found != frames:
+        raise ValueError(f"抽帧缺失或为空 {sorted(frames - found)}，多出 {sorted(found - frames)}")
+    return {"cases": len(numbers), "videos": len(frames), "galleries": len(numbers) - len(frames)}
+
+
 if __name__ == "__main__":
     try:
         if len(sys.argv) != 2:
-            raise ValueError("请传入一个样片目录")
-        folder = Path(sys.argv[1]).resolve(strict=True)
+            raise ValueError("请传入一个样片目录，或用 --check-index 核对技能内部索引")
         registry = json.loads(REGISTRY.read_text(encoding="utf-8-sig"))
-        print(json.dumps(compare(folder, registry), ensure_ascii=True, indent=2))
-    except (ValueError, OSError) as exc:
+        if sys.argv[1] == "--check-index":
+            report = check_index(registry)
+        else:
+            report = compare(Path(sys.argv[1]).resolve(strict=True), registry)
+        print(json.dumps(report, ensure_ascii=True, indent=2))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
         sys.exit(f"未完成核对，已保留原登记。{exc}")
