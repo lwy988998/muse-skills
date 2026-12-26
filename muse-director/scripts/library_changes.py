@@ -1,0 +1,100 @@
+"""只读核对本地样片和已收录内容。标准输出为 JSON，不改动素材或登记表。"""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+
+REGISTRY = Path(__file__).resolve().parents[1] / "references" / "sources.json"
+EXTENSIONS = {".txt", ".md", ".pdf", ".docx", ".srt", ".vtt", ".mp4", ".mkv", ".webm",
+              ".mov", ".m4v", ".avi", ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".gif"}
+
+
+def files_under(folder):
+    """只看文档与画面。目录联接、隐藏项和导出的总目录不参与比较。"""
+    for item in sorted(folder.iterdir()):
+        if item.name.startswith((".", "~$")) or item.name == "文案汇总.md":
+            continue
+        if item.is_symlink() or (hasattr(item, "is_junction") and item.is_junction()):
+            continue
+        if item.is_dir():
+            yield from files_under(item)
+        elif item.suffix.lower() in EXTENSIONS and item.is_file():
+            yield item
+
+
+def identity(name):
+    """优先用作品 ID 归并主目录下同一作品的文案、视频和整组图片。"""
+    prefix = re.match(r"^(\d+)[_ -]+", name)
+    number = f"{int(prefix[1]):02d}" if prefix else ""
+    suffix = re.search(r"(?:^|[_ -])(\d{12,})$", name)
+    return (suffix[1] if suffix else name), number
+
+
+def digest(paths, root):
+    """按文件内容比较，忽略时间戳。保留组内相对位置，便于发现图号互换。"""
+    parts = []
+    for path in paths:
+        relative = path.relative_to(root)
+        role = "/".join(relative.parts[1:]) if len(relative.parts) > 1 else path.suffix.lower()
+        start = path.stat()
+        with path.open("rb") as stream:
+            value = hashlib.file_digest(stream, "sha256").hexdigest()
+        end = path.stat()
+        if (start.st_size, start.st_mtime_ns) != (end.st_size, end.st_mtime_ns):
+            raise ValueError(f"文件仍在写入，请稍后重查 {path.name}")
+        parts.append((role, value))
+    data = json.dumps(sorted(parts), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def compare(root, known):
+    """仅报告待查看的作品。缺失和编号冲突都保留原登记。"""
+    groups = {}
+    numbers = {row["number"]: key for key, row in known.items() if row["number"]}
+    for path in files_under(root):
+        rel = path.relative_to(root)
+        key, number = identity(rel.parts[0] if len(rel.parts) > 1 else path.stem)
+        groups.setdefault((key, number), []).append(path)
+
+    conflicts = set()
+    by_id = {}
+    for key, number in groups:
+        if number and numbers.setdefault(number, key) != key:
+            conflicts.update((key, numbers[number]))
+        if by_id.setdefault(key, number) != number:
+            conflicts.add(key)
+
+    changes = []
+    for (key, number), paths in groups.items():
+        entry = {"number": number, "digest": digest(paths, root)}
+        previous = known.get(key)
+        if key in conflicts:
+            state = "编号冲突"
+        elif not previous:
+            state = "新增"
+        elif number != previous["number"]:
+            state = "编号变化"
+        elif entry != previous:
+            state = "内容变化"
+        else:
+            continue
+        changes.append({
+            "state": state, "record": {key: entry},
+            "files": [str(p.relative_to(root)) for p in paths],
+        })
+    missing = [key for key in known if key not in by_id]
+    return {"checked": len(groups), "changes": changes, "missing": missing}
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("请传入一个样片目录")
+        folder = Path(sys.argv[1]).resolve(strict=True)
+        registry = json.loads(REGISTRY.read_text(encoding="utf-8-sig"))
+        print(json.dumps(compare(folder, registry), ensure_ascii=True, indent=2))
+    except (ValueError, OSError) as exc:
+        sys.exit(f"未完成核对，已保留原登记。{exc}")
