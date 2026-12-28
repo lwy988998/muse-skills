@@ -42,7 +42,7 @@ python $driver video --mode auto --prompt-file $promptFile --ratio 16:9 --durati
 
 ## 本地复盘工具
 
-随技能附带的 [review_clip.py](../scripts/review_clip.py) 只依赖 Python 标准库和本机 FFmpeg、FFprobe。在临时目录写 5×4 预览图，指定切镜计划时另写切点对照图。标准输出为 JSON。无需访问平台。以下命令可检查上例生成的文件，或将路径替换为用户指定的本地视频。
+随技能附带的 [review_clip.py](../scripts/review_clip.py) 只依赖 Python 标准库和本机 FFmpeg、FFprobe。默认在临时目录写 5×4 预览图，可用 `--out-dir <目录>` 直接存到当前复盘目录；指定切镜计划时另写切点对照图。报告会同时给出编码尺寸（`width`/`height`）、旋转角度（`rotation`）和实际显示宽高与朝向（`display_width`/`display_height`/`orientation`）。标准输出为 JSON，无需访问平台。以下命令可检查上例生成的文件，或将路径替换为用户指定的本地视频。
 
 ```powershell
 $review = '<muse-director安装目录>\scripts\review_clip.py' # 例如 Join-Path $env:CODEX_HOME 'skills\muse-director\scripts\review_clip.py'

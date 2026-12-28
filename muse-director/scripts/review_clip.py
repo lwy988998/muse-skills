@@ -94,7 +94,24 @@ def make_cut_sheet(common, folder, times, checks, extra, beats=()):
     }
 
 
-def inspect(path, start, end, threshold, plan=None, tolerance=0.25, beats=()):
+def get_rotation(video):
+    """读取视频流旋转角度元数据（常见于手机竖拍或侧置视频）。"""
+    for item in video.get("side_data_list", ()) or ():
+        if "rotation" in item:
+            try:
+                return int(round(float(item["rotation"]))) % 360
+            except (TypeError, ValueError):
+                pass
+    raw = (video.get("tags") or {}).get("rotate")
+    if raw is not None:
+        try:
+            return int(round(float(raw))) % 360
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def inspect(path, start, end, threshold, plan=None, tolerance=0.25, beats=(), out_dir=None):
     """输出原视频规格、预览时间和待人工复核的变化点。"""
     info = json.loads(run(
         "ffprobe", "-v", "error", "-show_streams", "-show_format",
@@ -148,7 +165,11 @@ def inspect(path, start, end, threshold, plan=None, tolerance=0.25, beats=()):
         previous = now
 
     # 预览自左向右、从上至下。按区间中点估计显示时间，实际取最邻近的帧。
-    folder = Path(tempfile.mkdtemp(prefix="muse-review-"))
+    if out_dir is not None:
+        folder = Path(out_dir).resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        folder = Path(tempfile.mkdtemp(prefix="muse-review-"))
     target = folder / "preview.jpg"
     grid = (f"setpts=PTS-STARTPTS,fps=20/{length:.8f},"
             "scale=288:234:force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -157,9 +178,22 @@ def inspect(path, start, end, threshold, plan=None, tolerance=0.25, beats=()):
         "-q:v", "2", str(target))
     if not target.exists():
         raise ValueError("未取得预览帧，请扩大时间范围")
+    rotation = get_rotation(video)
+    display_w, display_h = (
+        (video["height"], video["width"]) if rotation in (90, 270)
+        else (video["width"], video["height"])
+    )
+    orientation = (
+        "landscape" if display_w > display_h
+        else "portrait" if display_h > display_w
+        else "square"
+    )
     report = {
         "file": str(path), "seconds": round(duration, 3),
         "width": video["width"], "height": video["height"],
+        "rotation": rotation,
+        "display_width": display_w, "display_height": display_h,
+        "orientation": orientation,
         "avg_frame_rate": video.get("avg_frame_rate"),
         "audio_stream": any(s["codec_type"] == "audio" for s in streams),
         "window": [round(start, 3), round(end, 3)],
@@ -197,6 +231,8 @@ def main():
                         help="配合 --one-shot 或 --cuts 取指定动作时刻及前后约 0.3 秒的帧")
     parser.add_argument("--tolerance", type=float, default=0.25,
                         help="计划切点与候选的最大时间差，默认 0.25 秒")
+    parser.add_argument("--out-dir", type=Path,
+                        help="保存预览图与切点对照图的目录，默认创建临时目录")
     args = parser.parse_args()
     if not args.video.is_file():
         parser.error("请传入存在的本地视频文件")
@@ -206,7 +242,7 @@ def main():
     try:
         plan = [] if args.one_shot else args.cuts
         report = inspect(args.video.resolve(), args.start, args.end, args.threshold,
-                         plan, args.tolerance, args.beats)
+                         plan, args.tolerance, args.beats, args.out_dir)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     # Windows 的管道可能使用 GBK。转义非 ASCII 字符，解析 JSON 后能还原表情和中文路径。

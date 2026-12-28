@@ -1,4 +1,4 @@
 interface:
   display_name: "Muse 短片导演"
-  short_description: "按编号复拍 Muse 短片，单独借用真实镜头感，写提示词、验片或更新样片库"
+  short_description: "按 01–60 号样片复拍 Muse 短片，单独借用真实镜头感与运镜，写提示词、验片或核对样片库"
   default_prompt: "用 $muse-director 借第 21 条的粉裙造型，按第 19 条三镜拍第 08 条的回眸，写 10 秒海边短片的纯文字提示词。"

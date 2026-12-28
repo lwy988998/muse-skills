@@ -21,8 +21,8 @@ muse-skills/
 │   │   ├── sources.json         # 已收录样片内容摘要登记表
 │   │   └── frames/*.jpg         # 52 张带时间码的抽帧拼图（学习复拍参照）
 │   └── scripts/
-│       ├── library_changes.py   # 离线核对技能索引或本地样片变化
-│       └── review_clip.py       # 基于 FFmpeg 的成片预览与切点核对
+│       ├── library_changes.py   # 离线核对索引与路由覆盖，或核对本地样片变化
+│       └── review_clip.py       # FFmpeg 预览与切点核对（含朝向识别与 --out-dir）
 └── muse-ship/
     ├── SKILL.md
     └── scripts/

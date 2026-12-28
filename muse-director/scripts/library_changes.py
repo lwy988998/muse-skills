@@ -1,5 +1,6 @@
 """只读核对本地样片和已收录内容。标准输出为 JSON，不改动素材或登记表。"""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -92,8 +93,15 @@ def compare(root, known):
 def check_index(known):
     """离线检查发布包中的编号、复拍入口、详解与抽帧，不依赖原素材目录。"""
     refs = REGISTRY.parent
+    skill_root = refs.parent
     samples = (refs / "samples.md").read_text(encoding="utf-8-sig")
     table = (refs / "replicate.md").read_text(encoding="utf-8-sig")
+    for key, row in known.items():
+        if not isinstance(row, dict) or not isinstance(row.get("number"), str):
+            raise ValueError(f"sources.json 记录格式错误: {key}")
+        digest_val = row.get("digest", "")
+        if not isinstance(digest_val, str) or not re.fullmatch(r"[0-9a-f]{64}", digest_val):
+            raise ValueError(f"sources.json 的摘要不是合法 SHA-256: {key}")
     numbers = re.findall(r"^\| (\d{2,}) [^|\n]+\|", samples, re.M)
     if not numbers or len(numbers) != len(set(numbers)):
         raise ValueError("samples.md 未找到样片编号或存在重复编号")
@@ -128,18 +136,37 @@ def check_index(known):
     found = {f.name for f in (refs / "frames").glob("*.jpg") if f.is_file() and f.stat().st_size}
     if found != frames:
         raise ValueError(f"抽帧缺失或为空 {sorted(frames - found)}，多出 {sorted(found - frames)}")
-    return {"cases": len(numbers), "videos": len(frames), "galleries": len(numbers) - len(frames)}
+    skill_md = (skill_root / "SKILL.md").read_text(encoding="utf-8-sig")
+    linked_mds = set(re.findall(r"references/([\w-]+\.md)", skill_md))
+    actual_mds = {p.name for p in refs.glob("*.md")}
+    if linked_mds != actual_mds:
+        raise ValueError(
+            f"SKILL.md 与 references/*.md 不一致：未从 SKILL.md 直达 {sorted(actual_mds - linked_mds)}，"
+            f"缺失文件 {sorted(linked_mds - actual_mds)}"
+        )
+    articles = sum(1 for row in known.values() if not row["number"])
+    return {
+        "cases": len(numbers),
+        "videos": len(frames),
+        "galleries": len(numbers) - len(frames),
+        "articles": articles,
+        "ref_docs": len(actual_mds),
+    }
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("folder", nargs="?", help="待核对的本地样片目录")
+    group.add_argument("--check-index", action="store_true",
+                       help="离线核对技能内部编号、链接、锚点、抽帧与 SKILL.md 路由覆盖")
+    args = parser.parse_args()
     try:
-        if len(sys.argv) != 2:
-            raise ValueError("请传入一个样片目录，或用 --check-index 核对技能内部索引")
         registry = json.loads(REGISTRY.read_text(encoding="utf-8-sig"))
-        if sys.argv[1] == "--check-index":
+        if args.check_index:
             report = check_index(registry)
         else:
-            report = compare(Path(sys.argv[1]).resolve(strict=True), registry)
+            report = compare(Path(args.folder).resolve(strict=True), registry)
         print(json.dumps(report, ensure_ascii=True, indent=2))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         sys.exit(f"未完成核对，已保留原登记。{exc}")
